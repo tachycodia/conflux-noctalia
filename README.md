@@ -22,13 +22,18 @@ Use a Linux desktop running Noctalia with user templates, Python 3.9+, Git and `
    noctalia msg templates-apply
    ```
 
-3. Select **Conflux-Noctalia** in your desktop's icon settings. On a desktop using GSettings, including Luciole on niri, you can use the following command.
+3. Select **Conflux-Noctalia** in the settings your apps use. The plain **Conflux** theme keeps the original folder colours.
+
+   - **GTK apps and Luciole on niri** — Open [nwg-look](https://github.com/nwg-piotr/nwg-look), choose **Icon theme**, select **Conflux-Noctalia** and click **Apply**. This also updates apps that read the icon theme from GSettings. You only need to select it once. Noctalia handles future palette changes.
+   - **Qt apps** — If you use **qt6ct** or **qt5ct**, select **Conflux-Noctalia** under **Icon Theme** and click **Apply**. On KDE Plasma, use **System Settings → Icons**.
+
+   If you prefer the terminal, this command sets the same GSettings preference as nwg-look.
 
    ```sh
    gsettings set org.gnome.desktop.interface icon-theme Conflux-Noctalia
    ```
 
-   If you use **qt6ct** or **qt5ct**, select the same theme under Icon Theme and click Apply. For Plasma, use System Settings → Icons. GTK 3 setups controlled by a settings file can set `gtk-icon-theme-name=Conflux-Noctalia` under `[Settings]` in `~/.config/gtk-3.0/settings.ini`. For xsettingsd, use `Net/IconThemeName "Conflux-Noctalia"`. Only change the settings your desktop uses.
+   If your session uses configuration files directly, set `gtk-icon-theme-name=Conflux-Noctalia` under `[Settings]` in `~/.config/gtk-3.0/settings.ini` for GTK 3, or `Net/IconThemeName "Conflux-Noctalia"` in your xsettingsd configuration.
 
 4. Switch to a wallpaper with a different palette or pick another Noctalia colour scheme. The folders should follow. Reopen any apps that cache the old icons.
 
@@ -61,6 +66,7 @@ The script builds the theme in a temporary directory, checks key folder designs 
 ## Troubleshooting
 
 - **No palette yet** — Check `noctalia config validate` and `noctalia theme --list-templates` for `conflux_folders`. Run `noctalia msg templates-apply` in your desktop session.
+- **The theme is missing in nwg-look** — Run `noctalia msg templates-apply`, then close and reopen nwg-look to refresh the list.
 - **Folders switch back to Papirus** — Disable the Papirus template and select Conflux-Noctalia again.
 - **Git cannot fast-forward** — Inspect your Conflux checkout for local changes or divergent history. The updater does not force a reset.
 - **Unsupported folder colours** — The script recognises specific SVG colours in `places/scalable`. An upstream redesign may require a new mapping. If generation fails, the previous generated directory stays in place. The Git checkout may already have advanced, so icons linked directly to it can still change.
