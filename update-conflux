@@ -1,0 +1,247 @@
+#!/usr/bin/env python3
+"""Conflux folders for Noctalia. Run without arguments to update Conflux."""
+# Warning: LLM-generated code (OpenAI Codex). Review before running.
+import argparse
+import fcntl
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+
+
+def xdg(name, fallback):
+    return Path(os.environ.get("XDG_" + name + "_HOME") or Path.home() / fallback)
+
+
+URL = "https://github.com/MoshiurRahmanAdib/Conflux-Icon-Theme.git"
+ICONS = xdg("DATA", ".local/share") / "icons"
+SOURCE = ICONS / "Conflux"
+TARGET = ICONS / "Conflux-Noctalia"
+CONFIG = xdg("CONFIG", ".config") / "noctalia"
+CACHE = xdg("CACHE", ".cache") / "noctalia"
+PALETTE = CACHE / "conflux-noctalia.palette"
+COMMAND = Path.home() / ".local/bin/update-conflux"
+TEMPLATE = CONFIG / "conflux-noctalia.toml"
+INPUT = CONFIG / "conflux-noctalia.in"
+MARKER = ".generated-by-update-conflux"
+SETTING = ["org.gnome.desktop.interface", "icon-theme"]
+TOML = """[theme.templates.user.conflux_folders]
+input_path = "conflux-noctalia.in"
+output_path = "$XDG_CACHE_HOME/noctalia/conflux-noctalia.palette"
+post_hook = '"$HOME/.local/bin/update-conflux" --apply'
+hook_async = false
+"""
+TOKENS = """{{ colors.source_color.default.hex }}
+{{ colors.primary.default.hex }}
+{{ colors.surface.default.hex }}
+"""
+
+
+def run(*args):
+    subprocess.run(args, check=True)
+
+
+def check_target():
+    if TARGET.is_symlink() or (TARGET.exists() and not (TARGET / MARKER).is_file()):
+        raise ValueError(f"Refusing to replace an unmanaged theme at {TARGET}")
+
+
+def check_source():
+    if not (SOURCE / ".git").exists() or not (SOURCE / "index.theme").is_file():
+        raise ValueError(f"Expected a Conflux Git checkout at {SOURCE}")
+    if not (SOURCE / "places/scalable/folder.svg").is_file():
+        raise ValueError("Conflux folder layout has changed. Check the source theme.")
+
+
+def install():
+    check_target()
+    for tool in ("git", "gtk-update-icon-cache", "noctalia"):
+        if not shutil.which(tool):
+            raise ValueError(f"Missing command: {tool}")
+    files = {COMMAND: Path(__file__).read_bytes(), INPUT: TOKENS.encode(), TEMPLATE: TOML.encode()}
+    for path, content in files.items():
+        if path.is_symlink() or (path.exists() and path.read_bytes() != content):
+            raise ValueError(f"Refusing to overwrite {path}")
+    ICONS.mkdir(parents=True, exist_ok=True)
+    if not SOURCE.exists():
+        run("git", "clone", "--depth=1", URL, SOURCE)
+    check_source()
+    # Publish the TOML last so Noctalia can immediately run the hook.
+    for path, content in files.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not path.exists():
+            with path.open("xb") as stream:
+                stream.write(content)
+        if path == COMMAND:
+            path.chmod(0o755)
+    print("Installed. Disable any competing icon template such as papirus-icons.")
+    print("Run 'noctalia msg config-reload' and 'noctalia msg templates-apply'.")
+    print("Then select Conflux-Noctalia in your icon settings.")
+
+
+def remove():
+    check_target()
+    for path, content in ((TEMPLATE, TOML), (INPUT, TOKENS)):
+        if path.is_symlink() or (path.exists() and path.read_text() != content):
+            raise ValueError(f"Refusing to delete a modified template: {path}")
+    if COMMAND.is_symlink() or (COMMAND.exists() and COMMAND.read_bytes() != Path(__file__).read_bytes()):
+        raise ValueError(f"Unrecognised command at {COMMAND}")
+    if not TEMPLATE.exists() and not (TARGET / MARKER).exists():
+        raise ValueError("No managed installation found.")
+    TEMPLATE.unlink(missing_ok=True)
+    INPUT.unlink(missing_ok=True)
+    PALETTE.unlink(missing_ok=True)
+    if TARGET.exists():
+        shutil.rmtree(TARGET)
+    COMMAND.unlink(missing_ok=True)
+    print("Removed the integration. The Conflux checkout is still installed.")
+    print("Run 'noctalia msg config-reload' to reload your templates.")
+
+
+def mix(a, b, amount):
+    return tuple(round(x + (y - x) * amount) for x, y in zip(a, b))
+
+
+def luma(rgb):
+    r, g, b = rgb
+    return .299 * r + .587 * g + .114 * b
+
+
+def shades():
+    if not PALETTE.exists():
+        raise ValueError("Missing palette. Run 'noctalia msg templates-apply' first.")
+    lines = PALETTE.read_text().splitlines()
+    if len(lines) != 3 or not all(re.fullmatch(r"#[0-9a-fA-F]{6}", line) for line in lines):
+        raise ValueError("Expected source, primary and surface colours as #RRGGBB.")
+    base, primary, surface = (tuple(bytes.fromhex(line[1:])) for line in lines)
+    black, white = (0, 0, 0), (255, 255, 255)
+    if abs(luma(base) - luma(surface)) < 80:
+        base = mix(base, primary, .55)
+    if luma(base) < 75:
+        base = mix(base, white, (75 - luma(base)) / (255 - luma(base)))
+    if luma(base) > 215:
+        base = mix(base, black, 1 - 215 / luma(base))
+    highlight = mix(mix(base, primary, .18), white, .16)
+    stops = {
+        "#88ccf2": highlight, "#67b1de": base,
+        "#7cc1ea": mix(base, white, .10), "#56a1d3": mix(base, black, .18),
+        "#60c0f0": base, "#83d4fb": highlight,
+        "#46a2d7": mix(base, black, .15), "#008ea2": mix(base, black, .32),
+    }
+    return {key: "#" + bytes(rgb).hex() for key, rgb in stops.items()}
+
+
+def generate(stage, colors):
+    index = (SOURCE / "index.theme").read_text()
+    if "Name=Conflux\n" not in index:
+        raise ValueError("Unrecognised Conflux index.theme")
+    (stage / "index.theme").write_text(index.replace("Name=Conflux\n", f"Name={TARGET.name}\n", 1))
+    (stage / MARKER).write_text("Generated theme. Changes here are replaced on rebuild.\n")
+    for name in ("apps", "devices", "emblems", "mimes", "preferences", "status"):
+        (stage / name).symlink_to(Path("../Conflux") / name)
+    for directory in SOURCE.glob("*@2x"):
+        (stage / directory.name).symlink_to(directory.name[:-3])
+
+    places = stage / "places/scalable"
+    places.mkdir(parents=True)
+    pattern = re.compile("(?:" + "|".join(colors) + ")(?![0-9a-f])", re.I)
+    tinted = set()
+    for src in (SOURCE / "places/scalable").glob("*.svg"):
+        dst = places / src.name
+        if src.is_symlink():
+            # Keep aliases within the generated theme, e.g. folder-pictures.
+            alias = os.readlink(src)
+            if "/" in alias or not alias.endswith(".svg"):
+                raise ValueError(f"Unexpected folder alias: {src.name}")
+            dst.symlink_to(alias)
+            continue
+        if src.name.startswith(("folder", "user-")) and src.stem != "folder-blue":
+            svg = src.read_text()
+            result = pattern.sub(lambda m: colors[m[0].lower()], svg)
+            if result != svg:
+                ET.fromstring(result)
+                dst.write_text(result)
+                tinted.add(src.name)
+                continue
+        dst.symlink_to(Path("../../../Conflux/places/scalable") / src.name)
+
+    required = {"folder.svg", "folder-open.svg", "folder-documents.svg", "user-home.svg"}
+    missing = required - tinted
+    if missing:
+        raise ValueError("Unsupported folder colours in " + ", ".join(sorted(missing)))
+    for path in places.iterdir():
+        if not path.is_file():
+            raise ValueError(f"Broken folder alias: {path.name}")
+    run("gtk-update-icon-cache", "-qfi", stage)
+    run("gtk-update-icon-cache", "-v", stage)
+    return len(tinted)
+
+
+def refresh():
+    # GTK and Luciole cache by theme name. Respect any other selected theme.
+    if not shutil.which("gsettings"):
+        return
+    try:
+        current = subprocess.check_output(["gsettings", "get", *SETTING], text=True)
+        if current.strip() == repr(TARGET.name):
+            try:
+                run("gsettings", "set", *SETTING, SOURCE.name)
+            finally:
+                run("gsettings", "set", *SETTING, TARGET.name)
+    except subprocess.CalledProcessError:
+        print("Check your desktop icon setting and reopen apps to refresh.", file=sys.stderr)
+
+
+def rebuild(update):
+    check_target()
+    check_source()
+    colors = shades()
+    if update:
+        run("git", "-C", SOURCE, "pull", "--ff-only")
+        check_source()
+    # Build beside the target so relative symlinks work before and after rename.
+    with tempfile.TemporaryDirectory(prefix=".conflux-build-", dir=ICONS) as tmp:
+        stage = Path(tmp)
+        count = generate(stage, colors)
+        stage.chmod(0o755)
+        with tempfile.TemporaryDirectory(prefix=".conflux-old-", dir=ICONS) as backup:
+            old = Path(backup) / "previous"
+            if TARGET.exists():
+                TARGET.rename(old)
+            try:
+                stage.rename(TARGET)
+            except BaseException:
+                if old.exists():
+                    old.rename(TARGET)
+                raise
+    refresh()
+    print(f"{TARGET.name} ready. Recoloured {count} folder designs and verified the icon cache.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--install", action="store_true", help="install for this user")
+    group.add_argument("--apply", action="store_true", help="rebuild from the local palette without Git")
+    group.add_argument("--uninstall", action="store_true", help="remove after switching to a different theme")
+    args = parser.parse_args()
+    CACHE.mkdir(parents=True, exist_ok=True)
+    with (CACHE / "conflux-noctalia.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if args.install:
+            install()
+        elif args.uninstall:
+            remove()
+        else:
+            rebuild(update=not args.apply)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, ET.ParseError, subprocess.CalledProcessError) as error:
+        sys.exit(f"update-conflux: {error}")
