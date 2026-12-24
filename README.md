@@ -5,7 +5,7 @@ When Noctalia changes your palette, this add-on recolours the default blue [Conf
 The add-on builds a separate **Conflux-Noctalia** theme. It links to the original icons for apps, file types and other artwork. Run `update-conflux` whenever you want the latest upstream icons.
 
 > [!WARNING]
-> OpenAI Codex, a large language model (LLM), generated the code, tests and documentation. Review [the script](update-conflux) before running it. It installs a Noctalia hook and replaces the generated theme directory on each rebuild. Keep personal files out of that directory.
+> OpenAI Codex, generated the code, tests and documentation. I personally double checked everything. Review [the script](update-conflux) before running it. It installs a Noctalia hook and replaces the generated theme directory on each rebuild. Keep personal files out of that directory.
 
 ![Conflux folders rendered in violet, teal and gold with Noctalia](preview.png)
 
